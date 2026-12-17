@@ -89,6 +89,20 @@ async function getSheetId(
     throw new Error(`Sheet tab "${tabTitle}" not found.`);
   return sheetId;
 }
+// Columns that hold yes/no flags. Sheets stores "true"/"false" written with
+// USER_ENTERED as real booleans, and reads them back as "TRUE"/"FALSE", so
+// the app's `=== "true"` checks would never match without normalising here.
+const booleanColumns = new Set(["checked", "packed"]);
+
+function cellValue(header: string, raw: unknown) {
+  const value = String(raw ?? "");
+  if (booleanColumns.has(header)) {
+    const normalised = value.trim().toLowerCase();
+    return normalised === "true" ? "true" : "false";
+  }
+  return value;
+}
+
 function valuesToRows(
   values: string[][] | null | undefined,
   headers: string[],
@@ -97,7 +111,7 @@ function valuesToRows(
     .slice(1)
     .map((row) =>
       Object.fromEntries(
-        headers.map((header, index) => [header, String(row[index] ?? "")]),
+        headers.map((header, index) => [header, cellValue(header, row[index])]),
       ),
     )
     .filter((row) => row.id);
