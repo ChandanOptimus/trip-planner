@@ -212,6 +212,20 @@ function Itinerary() {
       );
   }, [route, geocodedStops]);
 
+  // Escape closes whichever itinerary modal is open. The ref always points at
+  // the latest close(), defined below, so the listener never goes stale.
+  const closeModalRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!mode) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeModalRef.current();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mode]);
+
   if (!data) return null;
 
   const byDate = new Map(
@@ -242,6 +256,7 @@ function Itinerary() {
       notes: "",
     });
   };
+  closeModalRef.current = close;
   const openDate = (date: string, day: number) => {
     const item = byDate.get(date) ?? null;
     setSelected(item);
@@ -1956,6 +1971,12 @@ function Itinerary() {
                   <button
                     className="danger"
                     onClick={async () => {
+                      if (
+                        !window.confirm(
+                          `Delete the ride day "${selected.from} → ${selected.to}"?`,
+                        )
+                      )
+                        return;
                       if (
                         await save("itinerary", "DELETE", { id: selected.id })
                       )

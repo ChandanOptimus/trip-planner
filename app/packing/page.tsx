@@ -19,8 +19,20 @@ const packingCategories = [
 
 const defaultCategory = packingCategories[0];
 
+type PackingRow = {
+  id: string;
+  label: string;
+  category: string;
+  packed: string;
+  sortOrder: string;
+};
+
 function Packing() {
-  const { data, save } = useTrip();
+  const { data, save, patchLocal } = useTrip();
+
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const [adding, setAdding] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const [label, setLabel] = useState("");
   const [category, setCategory] =
@@ -83,16 +95,43 @@ function Packing() {
   const add = async (e: FormEvent) => {
     e.preventDefault();
 
-    if (
-      await save("packing", "POST", {
-        label,
-        category,
-        packed: "false",
-        sortOrder: String(data.packing.length + 1),
-      })
-    ) {
-      setLabel("");
+    setAdding(true);
+    const ok = await save("packing", "POST", {
+      label,
+      category,
+      packed: "false",
+      sortOrder: String(data.packing.length + 1),
+    });
+    setAdding(false);
+
+    if (ok) setLabel("");
+  };
+
+  // Flip the tick immediately and lock the row until the sheet confirms it.
+  const togglePacked = async (item: PackingRow) => {
+    const nextPacked = item.packed === "true" ? "false" : "true";
+
+    setPendingIds((current) => new Set(current).add(item.id));
+    patchLocal("packing", item.id, { packed: nextPacked });
+    await save(
+      "packing",
+      "PATCH",
+      { ...item, packed: nextPacked },
+      { silent: true },
+    );
+    setPendingIds((current) => {
+      const next = new Set(current);
+      next.delete(item.id);
+      return next;
+    });
+  };
+
+  const removeItem = (item: PackingRow) => {
+    if (!window.confirm(`Remove "${item.label}" from the packing list?`)) {
+      return;
     }
+
+    void save("packing", "DELETE", { id: item.id });
   };
 
   const edit = (item: {
@@ -124,11 +163,13 @@ function Packing() {
 
     if (!editingItem) return;
 
+    setSavingEdit(true);
     const ok = await save("packing", "PATCH", {
       ...editingItem,
       label: editingLabel,
       category: editingCategory,
     });
+    setSavingEdit(false);
 
     if (ok) {
       closeEditor();
@@ -247,12 +288,8 @@ function Packing() {
                               <input
                                 type="checkbox"
                                 checked={isPacked}
-                                onChange={() =>
-                                  save("packing", "PATCH", {
-                                    ...item,
-                                    packed: isPacked ? "false" : "true",
-                                  })
-                                }
+                                disabled={pendingIds.has(item.id)}
+                                onChange={() => void togglePacked(item)}
                               />
 
                               <span className="packing-checkbox">
@@ -275,11 +312,8 @@ function Packing() {
                                 <button
                                   type="button"
                                   className="danger"
-                                  onClick={() =>
-                                    save("packing", "DELETE", {
-                                      id: item.id,
-                                    })
-                                  }
+                                  aria-label={`Remove ${item.label}`}
+                                  onClick={() => removeItem(item)}
                                 >
                                   ×
                                 </button>
@@ -308,12 +342,8 @@ function Packing() {
                     <input
                       type="checkbox"
                       checked={isPacked}
-                      onChange={() =>
-                        save("packing", "PATCH", {
-                          ...item,
-                          packed: isPacked ? "false" : "true",
-                        })
-                      }
+                      disabled={pendingIds.has(item.id)}
+                      onChange={() => void togglePacked(item)}
                     />
 
                     <span className="packing-checkbox">
@@ -333,11 +363,8 @@ function Packing() {
                       <button
                         type="button"
                         className="danger"
-                        onClick={() =>
-                          save("packing", "DELETE", {
-                            id: item.id,
-                          })
-                        }
+                        aria-label={`Remove ${item.label}`}
+                        onClick={() => removeItem(item)}
                       >
                         ×
                       </button>
@@ -386,8 +413,8 @@ function Packing() {
               </select>
             </label>
 
-            <button className="button" type="submit">
-              Add to packing list <span>→</span>
+            <button className="button" type="submit" disabled={adding}>
+              {adding ? "Adding…" : "Add to packing list"} <span>→</span>
             </button>
           </form>
         </aside>
@@ -454,8 +481,8 @@ function Packing() {
                   Cancel
                 </button>
 
-                <button className="button" type="submit">
-                  Save changes <span>→</span>
+                <button className="button" type="submit" disabled={savingEdit}>
+                  {savingEdit ? "Saving…" : "Save changes"} <span>→</span>
                 </button>
               </div>
             </form>

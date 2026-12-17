@@ -1,7 +1,14 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { NoticeStack } from "./notice-stack";
 import { TripProvider, useTrip } from "./trip-provider";
+
+const statusCopy = {
+  syncing: { side: "Syncing…", sideTag: "SYNC", top: "Syncing", dot: "syncing" },
+  error: { side: "Sync failed", sideTag: "ERROR", top: "Sync failed", dot: "error" },
+  synced: { side: "Google Sheets", sideTag: "LIVE", top: "Synced", dot: "" },
+} as const;
 
 const links = [
   ["/", "Dashboard", "⌂"],
@@ -13,7 +20,8 @@ const links = [
 
 function Frame({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  const { error, loading, data } = useTrip();
+  const { status, data } = useTrip();
+  const copy = statusCopy[status];
   const tripName = data?.trip.name || "Kerala Roadbook";
   return (
     <div className="app-shell">
@@ -43,15 +51,17 @@ function Frame({ children }: { children: React.ReactNode }) {
         </nav>
         <div className="sidebar-bottom">
           <div className="trip-mini-card">
-            <span className={`status-dot ${loading ? "syncing" : ""}`} />
+            <span className={`status-dot ${copy.dot}`} />
 
             <div>
               <small>SYNC STATUS</small>
 
-              <b>{loading ? "Syncing…" : "Google Sheets"}</b>
+              <b>{copy.side}</b>
             </div>
 
-            <span className="sync-state">{loading ? "SYNC" : "LIVE"}</span>
+            <span className={`sync-state ${copy.dot === "error" ? "error" : ""}`}>
+              {copy.sideTag}
+            </span>
           </div>
           <div className="sidebar-trip">
             <small>CURRENT TRIP</small>
@@ -87,16 +97,11 @@ function Frame({ children }: { children: React.ReactNode }) {
             </b>
           </div>
           <div className="topbar-status">
-            <span className="status-dot" /> {loading ? "Syncing" : "Synced"}
+            <span className={`status-dot ${copy.dot}`} /> {copy.top}
           </div>
         </header>
-        {error && (
-          <div className="error-banner">
-            <span>!</span>
-            {error}
-          </div>
-        )}
         <main className="page-wrap">{children}</main>
+        <NoticeStack />
         <footer>
           <span>KERALA ROADBOOK</span>
           <span>MADE FOR THE OPEN ROAD · 2026</span>

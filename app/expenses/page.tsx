@@ -1,8 +1,10 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { FormDialog } from "@/components/form-dialog";
 import { PageState } from "@/components/page-state";
 import { useTrip } from "@/components/trip-provider";
+import type { Expense } from "@/lib/types";
 
 const initial = {
   date: "",
@@ -12,9 +14,101 @@ const initial = {
   notes: "",
 };
 
+function ExpenseDialog({
+  item,
+  onClose,
+}: {
+  item: Expense;
+  onClose: () => void;
+}) {
+  const { save } = useTrip();
+  const [draft, setDraft] = useState({
+    date: item.date,
+    label: item.label,
+    amount: item.amount,
+    category: item.category,
+    notes: item.notes,
+  });
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    const ok = await save("expenses", "PATCH", { ...item, ...draft });
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  return (
+    <FormDialog eyebrow="EDIT EXPENSE" title="Update this cost" onClose={onClose}>
+      <form onSubmit={submit} className="dialog-form">
+        <label>
+          What did you pay for?
+          <input
+            required
+            autoFocus
+            value={draft.label}
+            onChange={(e) => setDraft({ ...draft, label: e.target.value })}
+          />
+        </label>
+
+        <label>
+          Amount (₹)
+          <input
+            required
+            inputMode="decimal"
+            value={draft.amount}
+            onChange={(e) => setDraft({ ...draft, amount: e.target.value })}
+            placeholder="1200"
+          />
+        </label>
+
+        <label>
+          Date
+          <input
+            type="date"
+            value={draft.date}
+            onChange={(e) => setDraft({ ...draft, date: e.target.value })}
+          />
+        </label>
+
+        <label>
+          Category
+          <input
+            required
+            value={draft.category}
+            onChange={(e) => setDraft({ ...draft, category: e.target.value })}
+            placeholder="Fuel"
+          />
+        </label>
+
+        <label>
+          Notes
+          <input
+            value={draft.notes}
+            onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+          />
+        </label>
+
+        <div className="dialog-foot">
+          <button type="button" className="ghost-button" onClick={onClose}>
+            Cancel
+          </button>
+
+          <button className="button" type="submit" disabled={busy}>
+            {busy ? "Saving…" : "Save changes"} <span>→</span>
+          </button>
+        </div>
+      </form>
+    </FormDialog>
+  );
+}
+
 function Expenses() {
   const { data, save } = useTrip();
   const [draft, setDraft] = useState(initial);
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Expense | null>(null);
 
   if (!data) return null;
 
@@ -40,24 +134,19 @@ function Expenses() {
   const add = async (event: FormEvent) => {
     event.preventDefault();
 
-    if (await save("expenses", "POST", draft)) {
+    setAdding(true);
+    const ok = await save("expenses", "POST", draft);
+    setAdding(false);
+
+    if (ok) {
       setDraft(initial);
     }
   };
 
-  const edit = (item: (typeof data.expenses)[number]) => {
-    const label = window.prompt("What did you pay for?", item.label);
-    const amount = window.prompt("Amount", item.amount);
-    const category = window.prompt("Category", item.category);
+  const removeExpense = (item: Expense) => {
+    if (!window.confirm(`Delete "${item.label}" (₹${item.amount})?`)) return;
 
-    if (label && amount && category) {
-      void save("expenses", "PATCH", {
-        ...item,
-        label,
-        amount,
-        category,
-      });
-    }
+    void save("expenses", "DELETE", { id: item.id });
   };
 
   return (
@@ -226,18 +315,15 @@ function Expenses() {
                     </strong>
 
                     <div className="expense-row-actions">
-                      <button type="button" onClick={() => edit(item)}>
+                      <button type="button" onClick={() => setEditing(item)}>
                         Edit
                       </button>
 
                       <button
                         type="button"
                         className="danger"
-                        onClick={() =>
-                          save("expenses", "DELETE", {
-                            id: item.id,
-                          })
-                        }
+                        aria-label={`Delete ${item.label}`}
+                        onClick={() => removeExpense(item)}
                       >
                         ×
                       </button>
@@ -332,12 +418,16 @@ function Expenses() {
               />
             </label>
 
-            <button className="button" type="submit">
-              Save expense <span>→</span>
+            <button className="button" type="submit" disabled={adding}>
+              {adding ? "Saving…" : "Save expense"} <span>→</span>
             </button>
           </form>
         </aside>
       </div>
+
+      {editing && (
+        <ExpenseDialog item={editing} onClose={() => setEditing(null)} />
+      )}
 
       <style jsx global>{`
         .expenses-page {

@@ -1,11 +1,121 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { FormDialog } from "@/components/form-dialog";
 import { PageState } from "@/components/page-state";
 import { useTrip } from "@/components/trip-provider";
+import type { RidePrepItem, TripNote } from "@/lib/types";
+
+function TaskDialog({
+  item,
+  onClose,
+}: {
+  item: RidePrepItem;
+  onClose: () => void;
+}) {
+  const { save } = useTrip();
+  const [draft, setDraft] = useState({
+    label: item.label,
+    category: item.category,
+  });
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    const ok = await save("ridePrep", "PATCH", { ...item, ...draft });
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  return (
+    <FormDialog eyebrow="EDIT TASK" title="Update checklist item" onClose={onClose}>
+      <form onSubmit={submit} className="dialog-form">
+        <label>
+          Task
+          <input
+            required
+            autoFocus
+            value={draft.label}
+            onChange={(e) => setDraft({ ...draft, label: e.target.value })}
+          />
+        </label>
+
+        <label>
+          Category
+          <input
+            required
+            value={draft.category}
+            onChange={(e) => setDraft({ ...draft, category: e.target.value })}
+            placeholder="Safety"
+          />
+        </label>
+
+        <div className="dialog-foot">
+          <button type="button" className="ghost-button" onClick={onClose}>
+            Cancel
+          </button>
+
+          <button className="button" type="submit" disabled={busy}>
+            {busy ? "Saving…" : "Save changes"} <span>→</span>
+          </button>
+        </div>
+      </form>
+    </FormDialog>
+  );
+}
+
+function NoteDialog({ item, onClose }: { item: TripNote; onClose: () => void }) {
+  const { save } = useTrip();
+  const [draft, setDraft] = useState({ title: item.title, body: item.body });
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    const ok = await save("notes", "PATCH", { ...item, ...draft });
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  return (
+    <FormDialog eyebrow="EDIT NOTE" title="Update road note" onClose={onClose}>
+      <form onSubmit={submit} className="dialog-form">
+        <label>
+          Title
+          <input
+            required
+            autoFocus
+            value={draft.title}
+            onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+          />
+        </label>
+
+        <label>
+          Note
+          <textarea
+            required
+            value={draft.body}
+            onChange={(e) => setDraft({ ...draft, body: e.target.value })}
+          />
+        </label>
+
+        <div className="dialog-foot">
+          <button type="button" className="ghost-button" onClick={onClose}>
+            Cancel
+          </button>
+
+          <button className="button" type="submit" disabled={busy}>
+            {busy ? "Saving…" : "Save changes"} <span>→</span>
+          </button>
+        </div>
+      </form>
+    </FormDialog>
+  );
+}
 
 function RidePrep() {
-  const { data, save } = useTrip();
+  const { data, save, patchLocal } = useTrip();
 
   const [label, setLabel] = useState("");
   const [category, setCategory] = useState("Safety");
@@ -17,7 +127,25 @@ function RidePrep() {
 
   const [settings, setSettings] = useState<Record<string, string> | null>(null);
 
+  const [adding, setAdding] = useState<"task" | "note" | "settings" | null>(
+    null,
+  );
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const [editing, setEditing] = useState<
+    | { kind: "task"; item: RidePrepItem }
+    | { kind: "note"; item: TripNote }
+    | null
+  >(null);
+
   if (!data) return null;
+
+  const setPending = (id: string, on: boolean) =>
+    setPendingIds((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
 
   const trip = settings ?? data.trip;
 
@@ -34,27 +162,29 @@ function RidePrep() {
   const addPrep = async (e: FormEvent) => {
     e.preventDefault();
 
-    if (
-      await save("ridePrep", "POST", {
-        label,
-        category,
-        checked: "false",
-        sortOrder: String(data.ridePrep.length + 1),
-      })
-    ) {
-      setLabel("");
-    }
+    setAdding("task");
+    const ok = await save("ridePrep", "POST", {
+      label,
+      category,
+      checked: "false",
+      sortOrder: String(data.ridePrep.length + 1),
+    });
+    setAdding(null);
+
+    if (ok) setLabel("");
   };
 
   const addNote = async (e: FormEvent) => {
     e.preventDefault();
 
-    if (
-      await save("notes", "POST", {
-        ...note,
-        sortOrder: String(data.notes.length + 1),
-      })
-    ) {
+    setAdding("note");
+    const ok = await save("notes", "POST", {
+      ...note,
+      sortOrder: String(data.notes.length + 1),
+    });
+    setAdding(null);
+
+    if (ok) {
       setNote({
         title: "",
         body: "",
@@ -62,33 +192,35 @@ function RidePrep() {
     }
   };
 
-  const editPrep = (item: (typeof data.ridePrep)[number]) => {
-    const nextLabel = window.prompt("Task", item.label);
+  // Flip the tick immediately, lock the row while the sheet catches up, and
+  // let save() re-read the sheet (which rolls the tick back if it failed).
+  const togglePrep = async (item: RidePrepItem) => {
+    const nextChecked = item.checked === "true" ? "false" : "true";
 
-    const nextCategory = window.prompt("Category", item.category);
-
-    if (nextLabel && nextCategory) {
-      void save("ridePrep", "PATCH", {
-        ...item,
-        label: nextLabel,
-        category: nextCategory,
-      });
-    }
+    setPending(item.id, true);
+    patchLocal("ridePrep", item.id, { checked: nextChecked });
+    await save(
+      "ridePrep",
+      "PATCH",
+      { ...item, checked: nextChecked },
+      { silent: true },
+    );
+    setPending(item.id, false);
   };
 
-  const editNote = (item: (typeof data.notes)[number]) => {
-    const title = window.prompt("Title", item.title);
+  const removePrep = (item: RidePrepItem) => {
+    if (!window.confirm(`Remove "${item.label}" from the checklist?`)) return;
 
-    const body = window.prompt("Note", item.body);
-
-    if (title && body) {
-      void save("notes", "PATCH", {
-        ...item,
-        title,
-        body,
-      });
-    }
+    void save("ridePrep", "DELETE", { id: item.id });
   };
+
+  const removeNote = (item: TripNote) => {
+    if (!window.confirm(`Delete the note "${item.title}"?`)) return;
+
+    void save("notes", "DELETE", { id: item.id });
+  };
+
+  const closeEditing = () => setEditing(null);
 
   return (
     <div className="ride-prep-page">
@@ -158,7 +290,11 @@ function RidePrep() {
         <article>
           <span>EMERGENCY</span>
           <strong>{trip.emergencyPhone ? "SET" : "NOT SET"}</strong>
-          <small>Emergency contact</small>
+          <small>
+            {trip.emergencyPhone
+              ? "Emergency contact"
+              : "Add a phone number in trip settings"}
+          </small>
         </article>
       </section>
 
@@ -198,12 +334,8 @@ function RidePrep() {
                       <input
                         type="checkbox"
                         checked={checked}
-                        onChange={() =>
-                          save("ridePrep", "PATCH", {
-                            ...item,
-                            checked: checked ? "false" : "true",
-                          })
-                        }
+                        disabled={pendingIds.has(item.id)}
+                        onChange={() => void togglePrep(item)}
                       />
 
                       <span className="prep-checkbox">
@@ -217,18 +349,20 @@ function RidePrep() {
                       </span>
 
                       <span className="prep-item-actions">
-                        <button type="button" onClick={() => editPrep(item)}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditing({ kind: "task", item })
+                          }
+                        >
                           Edit
                         </button>
 
                         <button
                           type="button"
                           className="danger"
-                          onClick={() =>
-                            save("ridePrep", "DELETE", {
-                              id: item.id,
-                            })
-                          }
+                          aria-label={`Remove ${item.label}`}
+                          onClick={() => removePrep(item)}
                         >
                           ×
                         </button>
@@ -253,8 +387,12 @@ function RidePrep() {
                 placeholder="Safety"
               />
 
-              <button className="button" type="submit">
-                Add task <span>→</span>
+              <button
+                className="button"
+                type="submit"
+                disabled={adding === "task"}
+              >
+                {adding === "task" ? "Adding…" : "Add task"} <span>→</span>
               </button>
             </form>
           </article>
@@ -294,18 +432,17 @@ function RidePrep() {
                     </div>
 
                     <div className="note-actions">
-                      <button type="button" onClick={() => editNote(item)}>
+                      <button
+                        type="button"
+                        onClick={() => setEditing({ kind: "note", item })}
+                      >
                         Edit
                       </button>
 
                       <button
                         type="button"
                         className="danger"
-                        onClick={() =>
-                          save("notes", "DELETE", {
-                            id: item.id,
-                          })
-                        }
+                        onClick={() => removeNote(item)}
                       >
                         Delete
                       </button>
@@ -346,8 +483,13 @@ function RidePrep() {
                 />
               </label>
 
-              <button className="button" type="submit">
-                Add road note <span>→</span>
+              <button
+                className="button"
+                type="submit"
+                disabled={adding === "note"}
+              >
+                {adding === "note" ? "Adding…" : "Add road note"}{" "}
+                <span>→</span>
               </button>
             </form>
           </article>
@@ -368,7 +510,11 @@ function RidePrep() {
             onSubmit={async (e) => {
               e.preventDefault();
 
-              if (await save("trip", "POST", trip)) {
+              setAdding("settings");
+              const ok = await save("trip", "POST", trip);
+              setAdding(null);
+
+              if (ok) {
                 setSettings(null);
               }
             }}
@@ -442,12 +588,25 @@ function RidePrep() {
               />
             </label>
 
-            <button className="button" type="submit">
-              Save trip settings <span>→</span>
+            <button
+              className="button"
+              type="submit"
+              disabled={adding === "settings"}
+            >
+              {adding === "settings" ? "Saving…" : "Save trip settings"}{" "}
+              <span>→</span>
             </button>
           </form>
         </aside>
       </div>
+
+      {editing?.kind === "task" && (
+        <TaskDialog item={editing.item} onClose={closeEditing} />
+      )}
+
+      {editing?.kind === "note" && (
+        <NoteDialog item={editing.item} onClose={closeEditing} />
+      )}
 
       <style jsx global>{`
         .ride-prep-page {
@@ -695,38 +854,6 @@ function RidePrep() {
         .prep-check-list {
           display: flex;
           flex-direction: column;
-          max-height: 340px;
-          overflow-y: auto;
-          scrollbar-gutter: stable;
-          scrollbar-width: thin;
-          scrollbar-color: rgba(255, 106, 26, 0.75) rgba(255, 255, 255, 0.04);
-        }
-
-        .prep-check-list::-webkit-scrollbar {
-          width: 10px;
-        }
-
-        .prep-check-list::-webkit-scrollbar-track {
-          background: rgba(255, 255, 255, 0.04);
-          border-radius: 999px;
-        }
-
-        .prep-check-list::-webkit-scrollbar-thumb {
-          border: 2px solid rgba(255, 255, 255, 0.04);
-          border-radius: 999px;
-          background: linear-gradient(
-            180deg,
-            rgba(255, 158, 92, 0.95),
-            rgba(255, 106, 26, 0.9)
-          );
-        }
-
-        .prep-check-list::-webkit-scrollbar-thumb:hover {
-          background: linear-gradient(
-            180deg,
-            rgba(255, 185, 128, 1),
-            rgba(255, 120, 38, 1)
-          );
         }
 
         .prep-item {
@@ -747,6 +874,15 @@ function RidePrep() {
 
         .prep-item:hover {
           background: rgba(255, 255, 255, 0.025);
+        }
+
+        .prep-item:focus-within .prep-checkbox {
+          box-shadow: 0 0 0 3px rgba(255, 106, 26, 0.35);
+        }
+
+        .prep-item:has(input:disabled) {
+          cursor: progress;
+          opacity: 0.7;
         }
 
         .prep-item > input {
@@ -882,38 +1018,6 @@ function RidePrep() {
         .notes-list {
           display: flex;
           flex-direction: column;
-          max-height: 320px;
-          overflow-y: auto;
-          scrollbar-gutter: stable;
-          scrollbar-width: thin;
-          scrollbar-color: rgba(255, 106, 26, 0.75) rgba(255, 255, 255, 0.04);
-        }
-
-        .notes-list::-webkit-scrollbar {
-          width: 10px;
-        }
-
-        .notes-list::-webkit-scrollbar-track {
-          background: rgba(255, 255, 255, 0.04);
-          border-radius: 999px;
-        }
-
-        .notes-list::-webkit-scrollbar-thumb {
-          border: 2px solid rgba(255, 255, 255, 0.04);
-          border-radius: 999px;
-          background: linear-gradient(
-            180deg,
-            rgba(255, 158, 92, 0.95),
-            rgba(255, 106, 26, 0.9)
-          );
-        }
-
-        .notes-list::-webkit-scrollbar-thumb:hover {
-          background: linear-gradient(
-            180deg,
-            rgba(255, 185, 128, 1),
-            rgba(255, 120, 38, 1)
-          );
         }
 
         .note-item {
@@ -1175,13 +1279,6 @@ function RidePrep() {
             width: 100%;
           }
 
-          .prep-check-list {
-            max-height: 280px;
-          }
-
-          .notes-list {
-            max-height: 260px;
-          }
         }
 
         @media (max-width: 600px) {
@@ -1227,14 +1324,6 @@ function RidePrep() {
 
           .note-form {
             padding: 18px 20px 0;
-          }
-
-          .prep-check-list {
-            max-height: 240px;
-          }
-
-          .notes-list {
-            max-height: 220px;
           }
 
           .prep-settings-card {
